@@ -19,3 +19,18 @@
 ## 関連する所見
 - デフォルト UA はモバイル用：`Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36`（実測）。デスクトップモードのサイト別適用で CWS のインストールは回避可能だが、Desktop Android（`is_desktop_android=true`）構成のデフォルト UA として妥当かは要検討。
 - 不具合 1〜3 はいずれも「拡張 UI のコンテナ／ウィンドウ・画面回転処理」に寄っている所見で、同じ塊として調査するのがよさそう。
+
+## 原因と修正（パッチ 0047）
+実機バグレポートの例外は全件 `Side panel's anchor container should have a positive top margin. See crbug.com/544876870`。投げているのは `SideUiCoordinatorImpl#commitNewSideUiSpecs`（スタックに `SidePanelCoordinatorAndroidBridge.startOpeningPanel` が出るのはインライン化のため）。
+
+- サイドパネルの上マージンは XML ではなく、実行時に `TopControlsStacker` の「上側コントロールの合計高さ」から決まる。
+- スマホにはタブストリップが無く、パッチ 0019 でアドレスバーが下にあると上側コントロールの高さが 0 になる。上マージンが 0 になり、上流の検査が例外を投げる（不具合 1 と 3）。
+- 上流では下アドレスバーはタブレット対象外なので、この組み合わせは上流では起きない。
+
+パッチ 0047 の内容：
+1. `ToolbarPositionController`：ウィンドウ幅が 612dp 以上（サイドパネルを出せる幅）の間はツールバーを上に置く。幅が境界をまたいだら（回転など）位置を再評価する。
+2. `SideUiCoordinatorImpl`：ツールバーが下にある間は、上マージン 0 を上記バグとして扱わない（回転直後、ツールバーが上へ移るまでの一瞬のための条件）。
+
+不具合 2（縦画面で開けない）は別の仕様で、今回は未対応。Web 表示の最小幅 412dp＋パネル最小幅 約 212dp ＝ 約 624dp 以上のウィンドウ幅が必要。
+
+状態：159.0.8154.58 のソースに対して適用できることは確認済み。ビルドと実機確認は未実施。

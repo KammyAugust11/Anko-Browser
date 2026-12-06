@@ -1,0 +1,120 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Subject: [PATCH] Keep the toolbar on top where a side panel can show
+
+The side panel hangs below the top controls. With the address bar at the
+bottom (0019) there are no top controls on a phone, the anchor container gets
+a top margin of 0, and the check for crbug.com/544876870 throws: opening an
+extension side panel and rotating the device both crashed the browser.
+
+Keep the toolbar at the top while the window is wide enough for a side panel,
+and do not treat a top margin of 0 as that bug while the toolbar is still at
+the bottom.
+
+---
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java
+index 10404302..d25d2a88 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarPositionController.java
+@@ -150,6 +150,15 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+     private final Supplier<@Nullable Tab> mActiveTabSupplier;
+     private final Supplier<Integer> mTopAnchorViewIdSupplier;
+     private final Handler mHandler;
++
++    // A window at least this wide can show a side panel: the side UI keeps 412dp for the page
++    // (SideUiCoordinator.MIN_WEB_CONTENTS_WIDTH_DP) and a side panel needs at least 200dp
++    // (SidePanelContainerCoordinator.MIN_SIDE_PANEL_CONTENT_WIDTH_DP). The side panel is laid out
++    // against the top controls, so the toolbar has to be at the top in such a window.
++    private static final int MIN_WINDOW_WIDTH_DP_FOR_SIDE_UI = 612;
++    private final View.OnLayoutChangeListener mWindowWidthLayoutListener;
++    private boolean mIsWindowWideEnoughForSideUi;
++    private boolean mIsDestroyed;
+     private @LayerVisibility int mLayerVisibility;
+     private int mControlContainerHeight;
+     private final BottomControlsLayerWithOffset mBottomToolbarLayer;
+@@ -477,11 +486,28 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+             mTopInsetProvider.addObserver(mTopInsetProviderObserver);
+         }
+ 
++        // Re-evaluate the position when the window crosses the side panel width, e.g. on rotation.
++        mIsWindowWideEnoughForSideUi = isWindowWideEnoughForSideUi();
++        mWindowWidthLayoutListener =
++                (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
++                    boolean isWide = isWindowWideEnoughForSideUi();
++                    if (isWide == mIsWindowWideEnoughForSideUi) return;
++                    mIsWindowWideEnoughForSideUi = isWide;
++                    // Moving the toolbar changes layout params, so do it after this layout pass.
++                    v.post(
++                            () -> {
++                                if (!mIsDestroyed) updateCurrentPosition();
++                            });
++                };
++        mControlContainer.getView().addOnLayoutChangeListener(mWindowWidthLayoutListener);
++
+         updateCurrentPosition();
+         mHandler = handler;
+     }
+ 
+     public void destroy() {
++        mIsDestroyed = true;
++        mControlContainer.getView().removeOnLayoutChangeListener(mWindowWidthLayoutListener);
+         mIsNtpWithFakeboxShowingSupplier.removeObserver(mIsNtpShowingObserver);
+         mIsTabSwitcherFinishedShowingSupplier.removeObserver(mIsTabSwitcherFinishedShowingObserver);
+         mIsOmniboxFocusedSupplier.removeObserver(mIsOmniboxFocusedObserver);
+@@ -567,6 +593,25 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+         updateCurrentPosition(/* prefStateChanged= */ false);
+     }
+ 
++    /**
++     * Whether the toolbar has to stay at the top because the window can show a side panel. A side
++     * panel hangs below the top controls; with the toolbar at the bottom there is nothing to hang
++     * it from.
++     */
++    private boolean shouldKeepToolbarOnTopForSideUi() {
++        return ChromeFeatureList.sEnableAndroidSidePanel.isEnabled()
++                && isWindowWideEnoughForSideUi();
++    }
++
++    private boolean isWindowWideEnoughForSideUi() {
++        View view = mControlContainer.getView();
++        // The root view spans the window, which is what the side UI measures as well.
++        int windowWidthPx = view.getRootView().getWidth();
++        if (windowWidthPx <= 0) return false;
++        float density = view.getResources().getDisplayMetrics().density;
++        return windowWidthPx / density >= MIN_WINDOW_WIDTH_DP_FOR_SIDE_UI;
++    }
++
+     private void updateCurrentPosition(boolean prefStateChanged) {
+         boolean ntpShowing = mIsNtpWithFakeboxShowingSupplier.get();
+         boolean tabSwitcherShowing = mIsTabSwitcherFinishedShowingSupplier.get();
+@@ -590,7 +635,7 @@ public class ToolbarPositionController implements OnSharedPreferenceChangeListen
+                         isPictureInPictureShowing,
+                         isFormFieldFocusedWithKeyboardVisible,
+                         isBrowserControlsHidden,
+-                        isToolbarConfiguredToShowOnTop(),
++                        isToolbarConfiguredToShowOnTop() || shouldKeepToolbarOnTopForSideUi(),
+                         mCurrentPosition.get());
+         @ControlsPosition
+         int newControlsPosition =
+diff --git a/chrome/browser/ui/side_ui/internal/android/java/src/org/chromium/chrome/browser/ui/side_ui/SideUiCoordinatorImpl.java b/chrome/browser/ui/side_ui/internal/android/java/src/org/chromium/chrome/browser/ui/side_ui/SideUiCoordinatorImpl.java
+index 35dc1f16..9e514ce0 100644
+--- a/chrome/browser/ui/side_ui/internal/android/java/src/org/chromium/chrome/browser/ui/side_ui/SideUiCoordinatorImpl.java
++++ b/chrome/browser/ui/side_ui/internal/android/java/src/org/chromium/chrome/browser/ui/side_ui/SideUiCoordinatorImpl.java
+@@ -903,10 +903,18 @@ final class SideUiCoordinatorImpl
+             // The symptom of crbug.com/544876870 is that side panel's anchor container has 0 top
+             // margin. The bug was hard to reproduce so we only landed a speculative fix. The
+             // check here will catch the bug if it happens again.
++            // The check assumes the toolbar is one of the top controls. While the toolbar is at
++            // the bottom there are no top controls, and a top margin of 0 is the correct value
++            // rather than the symptom of the bug. That happens for a moment when the window
++            // becomes wide enough for a side panel (e.g. on rotation): ToolbarPositionController
++            // then moves the toolbar to the top, and onTopControlsHeightChanged() updates the
++            // margin.
+             var sideUiContainer = assumeNonNull(getSideUiContainerBySide(side));
+             if (sideUiContainer.getSideUiId() == SideUiId.SIDE_PANEL
+                     && !mFullscreenManager.getPersistentFullscreenMode()
+                     && !DeviceInfo.isAutomotive()
++                    && mBrowserControlsVisibilityManager.getControlsPosition()
++                            == BrowserControlsStateProvider.ControlsPosition.TOP
+                     && topMargin <= 0) {
+                 throw new IllegalStateException(
+                         "Side panel's anchor container should have a positive top margin. See"
