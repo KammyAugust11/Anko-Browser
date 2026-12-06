@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Subject: [PATCH] Take the side panel top margin from the applied top controls height
+
+0047 keeps the toolbar at the top where a side panel can show, but opening an
+extension side panel still threw "Side panel's anchor container should have a
+positive top margin" (crbug.com/544876870).
+
+The side UI reads the margin from TopControlsStacker, which caches the total
+height and recalculates it only when a layer requests an update.
+ToolbarPositionController moves the toolbar by calling setControlsPosition()
+on the browser controls and never requests one, so on a phone the cache keeps
+reporting 0 after the toolbar has moved to the top, until an unrelated event
+refreshes it. The margin was 0 while the controls position was TOP, which is
+exactly what the check rejects.
+
+When the cache reports no top controls, use the top controls height held by
+the browser controls. That is the height applied to the page, and it is
+updated before onTopControlsHeightChanged() is dispatched, so an open side
+panel is corrected as part of the toolbar move as well. The check itself is
+unchanged.
+
+---
+diff --git a/chrome/browser/ui/side_ui/internal/android/java/src/org/chromium/chrome/browser/ui/side_ui/SideUiCoordinatorImpl.java b/chrome/browser/ui/side_ui/internal/android/java/src/org/chromium/chrome/browser/ui/side_ui/SideUiCoordinatorImpl.java
+index 9e514ce0..ffcd992f 100644
+--- a/chrome/browser/ui/side_ui/internal/android/java/src/org/chromium/chrome/browser/ui/side_ui/SideUiCoordinatorImpl.java
++++ b/chrome/browser/ui/side_ui/internal/android/java/src/org/chromium/chrome/browser/ui/side_ui/SideUiCoordinatorImpl.java
+@@ -671,6 +671,16 @@ final class SideUiCoordinatorImpl
+ 
+     private @Px int getTopMarginForWebContentsHeightType() {
+         int totalHeight = mTopControlsStacker.getVisibleTopControlsTotalHeight();
++        // TopControlsStacker caches this height and only recalculates it when a layer asks for an
++        // update. ToolbarPositionController moves the toolbar between the bottom and the top by
++        // setting the height on the browser controls directly, without such a request, so on a
++        // phone the cached value can still be 0 long after the toolbar reached the top. The
++        // browser controls hold the height that is really applied to the page: use it when the
++        // cache reports no top controls. It is already updated when onTopControlsHeightChanged()
++        // is dispatched for the move.
++        if (totalHeight <= 0) {
++            totalHeight = mBrowserControlsVisibilityManager.getTopControlsHeight();
++        }
+         // When the bookmarks bar is showing, its layer bakes in the hairline height, causing the
+         // total height to extend past the top of the hairline. Subtract the hairline height so the
+         // container aligns with the top of the hairline stroke. This caused a bug where the rounded
