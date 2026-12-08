@@ -57,4 +57,5 @@ Current series (subject line of each patch):
 - `0045-start-on-last-active-tab` - Resume the last tab instead of the startup NTP home surface
 - `0046-android-keystore-password-encryption` - Encrypt saved passwords with an Android Keystore protected key
 - `0047-toolbar-on-top-for-side-panel` - Keep the toolbar on top where a side panel can show
+- `0048-orientation-lock` - Add a user orientation lock with a three-finger swipe
 - `0049-side-panel-margin-from-applied-height` - Take the side panel top margin from the applied top controls height

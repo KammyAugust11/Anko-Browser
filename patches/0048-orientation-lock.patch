@@ -1,0 +1,532 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Subject: [PATCH] Add a user orientation lock with a three-finger swipe
+
+With auto-rotate on, a phone carried in a pocket rotates and re-lays out the
+page on its own. Let the user keep the orientation the screen has at that
+moment:
+
+- swiping down with three fingers from the top quarter of the window locks to
+  the current orientation, and the same swipe unlocks again;
+- a switch on the address bar settings page shows and changes the same state
+  (off by default, i.e. the system decides as before);
+- a toast reports every change, and a dialog explains the gesture once.
+
+The state lives in one place (OrientationLock) and survives a restart: Android
+may kill the browser in the background, and a lock that silently disappears in
+the pocket would defeat the purpose.
+
+Nothing in Chromium's rotation handling changes. The lock is only the
+activity's requested orientation, set when the user changes it. The same
+orientation is registered as ScreenOrientationProvider's default for the
+window, so a page that locks the orientation itself (fullscreen video) returns
+to the user's lock instead of to free rotation when it lets go.
+
+---
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
+index 73893fe5..3eb8d20d 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
+@@ -20,6 +20,7 @@ import android.app.Activity;
+ import android.app.ApplicationStartInfo;
+ import android.content.Context;
+ import android.content.Intent;
++import android.content.pm.ActivityInfo;
+ import android.content.pm.ShortcutManager;
+ import android.content.res.Configuration;
+ import android.net.Uri;
+@@ -35,6 +36,7 @@ import android.util.Pair;
+ import android.view.KeyEvent;
+ import android.view.KeyboardShortcutGroup;
+ import android.view.Menu;
++import android.view.MotionEvent;
+ import android.view.View;
+ import android.view.View.OnClickListener;
+ import android.view.ViewConfiguration;
+@@ -355,6 +357,7 @@ import org.chromium.chrome.browser.tips.TipsUtils;
+ import org.chromium.chrome.browser.toolbar.ToolbarIntentMetadata;
+ import org.chromium.chrome.browser.toolbar.ToolbarManager;
+ import org.chromium.chrome.browser.toolbar.extensions.ExtensionsToolbarCoordinator;
++import org.chromium.chrome.browser.toolbar.settings.OrientationLock;
+ import org.chromium.chrome.browser.toolbar.top.ToolbarControlContainer;
+ import org.chromium.chrome.browser.ui.AppLaunchDrawBlocker;
+ import org.chromium.chrome.browser.ui.IncognitoRestoreAppLaunchDrawBlockerFactory;
+@@ -418,8 +421,10 @@ import org.chromium.components.user_prefs.UserPrefs;
+ import org.chromium.components.webapps.ShortcutSource;
+ import org.chromium.content_public.browser.LoadUrlParams;
+ import org.chromium.content_public.browser.NavigationHandle;
++import org.chromium.content_public.browser.ScreenOrientationProvider;
+ import org.chromium.content_public.browser.WebContents;
+ import org.chromium.content_public.common.ContentSwitches;
++import org.chromium.device.mojom.ScreenOrientationLockType;
+ import org.chromium.ui.base.ActivityWindowAndroid;
+ import org.chromium.ui.base.Clipboard;
+ import org.chromium.ui.base.DeviceFormFactor;
+@@ -706,6 +711,11 @@ public class ChromeTabbedActivity extends ChromeActivity implements PreAttachInt
+     // onCreate(), a cold startup.
+     private boolean mFromResumption;
+ 
++    // The user's orientation lock (three-finger swipe or the settings switch).
++    private final OrientationLock.SwipeDetector mOrientationLockSwipeDetector =
++            new OrientationLock.SwipeDetector();
++    private int mAppliedOrientationLock = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
++
+     private NextTabPolicySupplier mNextTabPolicySupplier;
+     private HubProvider mHubProvider;
+     private @Nullable BottomBarHostManager mBottomBarHostManager;
+@@ -1797,6 +1807,10 @@ public class ChromeTabbedActivity extends ChromeActivity implements PreAttachInt
+ 
+         super.onResumeWithNative();
+ 
++        // Pick up a change made on the settings page, then explain the gesture once.
++        applyOrientationLock();
++        OrientationLock.maybeShowIntro(this);
++
+         DefaultBrowserPromoUtils.getInstance().maybeRecordDeepLinkOutcome();
+ 
+         if (!isColdStart() && isMainIntentLaunchPostOnResume()) {
+@@ -3644,12 +3658,85 @@ public class ChromeTabbedActivity extends ChromeActivity implements PreAttachInt
+         return R.dimen.toolbar_height_no_shadow;
+     }
+ 
++    @Override
++    public boolean dispatchTouchEvent(MotionEvent event) {
++        boolean recognized =
++                mOrientationLockSwipeDetector.onTouchEvent(
++                        event,
++                        getWindow().getDecorView().getHeight(),
++                        getResources().getDisplayMetrics().density);
++        if (recognized) {
++            // The page has seen the start of this touch sequence; tell it the sequence is over.
++            MotionEvent cancel = MotionEvent.obtain(event);
++            cancel.setAction(MotionEvent.ACTION_CANCEL);
++            super.dispatchTouchEvent(cancel);
++            cancel.recycle();
++            toggleOrientationLock();
++            return true;
++        }
++        if (mOrientationLockSwipeDetector.isSwallowing()) return true;
++        return super.dispatchTouchEvent(event);
++    }
++
++    private void toggleOrientationLock() {
++        if (OrientationLock.isEnabled()) {
++            OrientationLock.unlock();
++        } else {
++            OrientationLock.lockToCurrent(this);
++        }
++        applyOrientationLock();
++        OrientationLock.showStateToast(this);
++    }
++
++    /**
++     * Applies the user's orientation lock to this window. Only acts when the lock changed, so a
++     * page that locked the orientation itself (fullscreen video) is left alone while it does.
++     */
++    private void applyOrientationLock() {
++        int orientation =
++                OrientationLock.isEnabled()
++                        ? OrientationLock.getLockedOrientation()
++                        : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
++        if (orientation == mAppliedOrientationLock) return;
++
++        WindowAndroid window = getWindowAndroid();
++        if (window == null) {
++            // Too early to register the default below; the next resume finishes the job.
++            setRequestedOrientation(orientation);
++            return;
++        }
++        mAppliedOrientationLock = orientation;
++        // When a page releases its own orientation lock, Chromium goes back to this default
++        // instead of to free rotation, so leaving fullscreen video keeps the user's lock.
++        ScreenOrientationProvider.getInstance()
++                .setOverrideDefaultOrientation(window, toWebScreenOrientation(orientation));
++        setRequestedOrientation(orientation);
++    }
++
++    private static byte toWebScreenOrientation(int orientation) {
++        switch (orientation) {
++            case ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:
++                return (byte) ScreenOrientationLockType.PORTRAIT_PRIMARY;
++            case ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT:
++                return (byte) ScreenOrientationLockType.PORTRAIT_SECONDARY;
++            case ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE:
++                return (byte) ScreenOrientationLockType.LANDSCAPE_PRIMARY;
++            case ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE:
++                return (byte) ScreenOrientationLockType.LANDSCAPE_SECONDARY;
++            default:
++                return (byte) ScreenOrientationLockType.DEFAULT;
++        }
++    }
++
+     @Override
+     public void performPostInflationStartup() {
+         super.performPostInflationStartup();
+ 
+         if (isFinishing()) return;
+ 
++        // Before the first frame, so a locked window does not start in the wrong orientation.
++        applyOrientationLock();
++
+         TabModelSelector tabModelSelector = getTabModelSelector();
+         IncognitoProfileDestroyer.observeTabModelSelector(tabModelSelector);
+         IncognitoNotificationPresenceController.observeTabModelSelector(tabModelSelector);
+diff --git a/chrome/browser/ui/android/toolbar/BUILD.gn b/chrome/browser/ui/android/toolbar/BUILD.gn
+index 363cfea0..b754680c 100644
+--- a/chrome/browser/ui/android/toolbar/BUILD.gn
++++ b/chrome/browser/ui/android/toolbar/BUILD.gn
+@@ -195,6 +195,7 @@ android_library("core_java") {
+     "java/src/org/chromium/chrome/browser/toolbar/settings/AddressBarHeaderPreference.java",
+     "java/src/org/chromium/chrome/browser/toolbar/settings/AddressBarPreference.java",
+     "java/src/org/chromium/chrome/browser/toolbar/settings/AddressBarSettingsFragment.java",
++    "java/src/org/chromium/chrome/browser/toolbar/settings/OrientationLock.java",
+     "java/src/org/chromium/chrome/browser/toolbar/signin_button/SigninButtonCoordinator.java",
+     "java/src/org/chromium/chrome/browser/toolbar/signin_button/SigninButtonMediator.java",
+     "java/src/org/chromium/chrome/browser/toolbar/signin_button/SigninButtonProperties.java",
+@@ -456,6 +457,7 @@ android_resources("java_resources") {
+     "java/res/layout/toolbar_phone.xml",
+     "java/res/layout/toolbar_progress_bar.xml",
+     "java/res/layout/toolbar_tablet.xml",
++    "java/res/values-ja/values.xml",
+     "java/res/values-night/drawables.xml",
+     "java/res/values-sw600dp/dimens.xml",
+     "java/res/values/dimens.xml",
+diff --git a/chrome/browser/ui/android/toolbar/java/res/values-ja/values.xml b/chrome/browser/ui/android/toolbar/java/res/values-ja/values.xml
+new file mode 100644
+index 00000000..c800fa5a
+--- /dev/null
++++ b/chrome/browser/ui/android/toolbar/java/res/values-ja/values.xml
+@@ -0,0 +1,18 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++
++<resources>
++    <!-- Screen orientation lock -->
++    <string name="orientation_lock_title">画面の向きを固定</string>
++    <string name="orientation_lock_summary">オンにした時点の向きで画面を固定します。画面上部から3本指で下にスワイプしても切り替えられます。</string>
++    <string name="orientation_lock_toast_portrait">画面の向きを固定しました（縦）</string>
++    <string name="orientation_lock_toast_landscape">画面の向きを固定しました（横）</string>
++    <string name="orientation_lock_toast_off">画面の向きの固定を解除しました</string>
++    <string name="orientation_lock_intro_title">画面の向きを固定できます</string>
++    <string name="orientation_lock_intro_message">↓ ↓ ↓\n\n画面上部から3本指で下にスワイプすると、その時点の向きで画面を固定します。もう一度同じ操作をすると解除されます。\n\n設定の「アドレスバー」にある「画面の向きを固定」からも変更できます。</string>
++    <string name="orientation_lock_intro_close">閉じる</string>
++</resources>
+diff --git a/chrome/browser/ui/android/toolbar/java/res/values/values.xml b/chrome/browser/ui/android/toolbar/java/res/values/values.xml
+index 230516eb..38a7bbbf 100644
+--- a/chrome/browser/ui/android/toolbar/java/res/values/values.xml
++++ b/chrome/browser/ui/android/toolbar/java/res/values/values.xml
+@@ -17,4 +17,14 @@ found in the LICENSE file.
+     <string name="address_bar_always_visible_title">Keep the address bar visible</string>
+     <string name="address_bar_always_visible_summary">Do not hide the address bar while scrolling.</string>
+ 
++    <!-- Screen orientation lock -->
++    <string name="orientation_lock_title">Lock screen orientation</string>
++    <string name="orientation_lock_summary">Keep the screen in the orientation it has when this is turned on. Swiping down with three fingers from the top of the screen switches it too.</string>
++    <string name="orientation_lock_toast_portrait">Screen orientation locked (portrait)</string>
++    <string name="orientation_lock_toast_landscape">Screen orientation locked (landscape)</string>
++    <string name="orientation_lock_toast_off">Screen orientation unlocked</string>
++    <string name="orientation_lock_intro_title">Lock the screen orientation</string>
++    <string name="orientation_lock_intro_message">↓ ↓ ↓\n\nSwipe down with three fingers from the top of the screen to keep the screen in its current orientation. Do it again to unlock.\n\nYou can also change this in Settings &gt; Address bar &gt; Lock screen orientation.</string>
++    <string name="orientation_lock_intro_close">Close</string>
++
+ </resources>
+diff --git a/chrome/browser/ui/android/toolbar/java/res/xml/address_bar_settings.xml b/chrome/browser/ui/android/toolbar/java/res/xml/address_bar_settings.xml
+index fc5e0312..40c0e699 100644
+--- a/chrome/browser/ui/android/toolbar/java/res/xml/address_bar_settings.xml
++++ b/chrome/browser/ui/android/toolbar/java/res/xml/address_bar_settings.xml
+@@ -26,6 +26,12 @@ found in the LICENSE file.
+         android:summary="@string/address_bar_always_visible_summary"
+         android:title="@string/address_bar_always_visible_title" />
+ 
++    <org.chromium.components.browser_ui.settings.ChromeSwitchPreference
++        android:key="orientation_lock"
++        android:persistent="false"
++        android:summary="@string/orientation_lock_summary"
++        android:title="@string/orientation_lock_title" />
++
+     <org.chromium.chrome.browser.toolbar.settings.AddressBarPreference
+         android:key="address_bar_preference"
+         android:selectable="false"
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/settings/AddressBarSettingsFragment.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/settings/AddressBarSettingsFragment.java
+index 78dda271..28a39b20 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/settings/AddressBarSettingsFragment.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/settings/AddressBarSettingsFragment.java
+@@ -48,6 +48,7 @@ public class AddressBarSettingsFragment extends ChromeBaseSettingsFragment {
+     static final String PREF_ADDRESS_BAR_ALWAYS_VISIBLE = "address_bar_always_visible";
+     private static final String ACTION_ADDRESS_BAR_VISIBILITY_CHANGED =
+             "com.kkhdwn.browser.ADDRESS_BAR_VISIBILITY_CHANGED";
++    @VisibleForTesting static final String PREF_ORIENTATION_LOCK = "orientation_lock";
+ 
+     private final SettableMonotonicObservableSupplier<String> mPageTitle =
+             ObservableSuppliers.createMonotonic();
+@@ -78,6 +79,21 @@ public class AddressBarSettingsFragment extends ChromeBaseSettingsFragment {
+                     return true;
+                 });
+ 
++        // The same state as the three-finger swipe; the browser window applies it when it comes
++        // back to the front.
++        ChromeSwitchPreference orientationLock =
++                (ChromeSwitchPreference) findPreference(PREF_ORIENTATION_LOCK);
++        orientationLock.setChecked(OrientationLock.isEnabled());
++        orientationLock.setOnPreferenceChangeListener(
++                (preference, newValue) -> {
++                    if ((Boolean) newValue) {
++                        OrientationLock.lockToCurrent(getContext());
++                    } else {
++                        OrientationLock.unlock();
++                    }
++                    return true;
++                });
++
+         overrideDescriptionIfFoldable();
+     }
+ 
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/settings/OrientationLock.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/settings/OrientationLock.java
+new file mode 100644
+index 00000000..28945122
+--- /dev/null
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/settings/OrientationLock.java
+@@ -0,0 +1,240 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.toolbar.settings;
++
++import android.app.Activity;
++import android.content.Context;
++import android.content.SharedPreferences;
++import android.content.pm.ActivityInfo;
++import android.view.MotionEvent;
++import android.view.Surface;
++
++import androidx.appcompat.app.AlertDialog;
++
++import org.chromium.base.ContextUtils;
++import org.chromium.build.annotations.NullMarked;
++import org.chromium.chrome.browser.toolbar.R;
++import org.chromium.ui.display.DisplayAndroid;
++import org.chromium.ui.widget.Toast;
++
++/**
++ * The user's screen orientation lock: one state shared by the settings switch and the three-finger
++ * swipe. This class only keeps the state and recognizes the gesture; the activity applies it.
++ *
++ * <p>The state is kept across restarts on purpose. The lock exists so the phone can sit in a
++ * pocket, and Android may kill and restart the browser while it does.
++ */
++@NullMarked
++public final class OrientationLock {
++    private static final String PREF_ENABLED = "anko_orientation_lock_enabled";
++    private static final String PREF_ORIENTATION = "anko_orientation_lock_orientation";
++    private static final String PREF_INTRO_SHOWN = "anko_orientation_lock_intro_shown";
++
++    private OrientationLock() {}
++
++    /** Whether the user has locked the orientation. */
++    public static boolean isEnabled() {
++        return prefs().getBoolean(PREF_ENABLED, false);
++    }
++
++    /**
++     * The orientation the user locked, as one of the four fixed {@link ActivityInfo}
++     * SCREEN_ORIENTATION_* values. Only meaningful while {@link #isEnabled()}.
++     */
++    public static int getLockedOrientation() {
++        return sanitize(
++                prefs().getInt(PREF_ORIENTATION, ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
++    }
++
++    /** Locks to the orientation the display has right now. */
++    public static void lockToCurrent(Context context) {
++        prefs().edit()
++                .putBoolean(PREF_ENABLED, true)
++                .putInt(PREF_ORIENTATION, currentOrientation(context))
++                .apply();
++    }
++
++    /** Hands the orientation back to the system. */
++    public static void unlock() {
++        prefs().edit().putBoolean(PREF_ENABLED, false).apply();
++    }
++
++    /** Tells the user what the lock is now; a silent change would be confusing. */
++    public static void showStateToast(Context context) {
++        int message = R.string.orientation_lock_toast_off;
++        if (isEnabled()) {
++            message =
++                    isLandscape(getLockedOrientation())
++                            ? R.string.orientation_lock_toast_landscape
++                            : R.string.orientation_lock_toast_portrait;
++        }
++        Toast.makeText(context, message, Toast.LENGTH_SHORT).show();
++    }
++
++    /** Explains the gesture and the setting, the first time only. */
++    public static void maybeShowIntro(Activity activity) {
++        if (prefs().getBoolean(PREF_INTRO_SHOWN, false)) return;
++        if (activity.isFinishing() || activity.isDestroyed()) return;
++        prefs().edit().putBoolean(PREF_INTRO_SHOWN, true).apply();
++        new AlertDialog.Builder(activity, R.style.ThemeOverlay_BrowserUI_AlertDialog)
++                .setTitle(R.string.orientation_lock_intro_title)
++                .setMessage(R.string.orientation_lock_intro_message)
++                .setPositiveButton(R.string.orientation_lock_intro_close, null)
++                .show();
++    }
++
++    private static SharedPreferences prefs() {
++        return ContextUtils.getAppSharedPreferences();
++    }
++
++    private static boolean isLandscape(int orientation) {
++        return orientation == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
++                || orientation == ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE;
++    }
++
++    private static int sanitize(int orientation) {
++        switch (orientation) {
++            case ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:
++            case ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT:
++            case ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE:
++            case ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE:
++                return orientation;
++            default:
++                return ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
++        }
++    }
++
++    /**
++     * The fixed orientation that matches what the display shows now. Read from the display rotation
++     * rather than the sensor: the user wants to keep what is on screen.
++     */
++    private static int currentOrientation(Context context) {
++        DisplayAndroid display = DisplayAndroid.getNonMultiDisplay(context);
++        int rotation = display.getRotation();
++        boolean isTall = display.getDisplayHeight() >= display.getDisplayWidth();
++        boolean isUpright = rotation == Surface.ROTATION_0 || rotation == Surface.ROTATION_180;
++        // A phone is tall at rotation 0; a tablet may be wide at rotation 0.
++        boolean isNaturallyTall = isUpright ? isTall : !isTall;
++        if (isNaturallyTall) {
++            switch (rotation) {
++                case Surface.ROTATION_90:
++                    return ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
++                case Surface.ROTATION_180:
++                    return ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT;
++                case Surface.ROTATION_270:
++                    return ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE;
++                default:
++                    return ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
++            }
++        }
++        switch (rotation) {
++            case Surface.ROTATION_90:
++                return ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT;
++            case Surface.ROTATION_180:
++                return ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE;
++            case Surface.ROTATION_270:
++                return ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
++            default:
++                return ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
++        }
++    }
++
++    /**
++     * Recognizes a three-finger swipe down that starts in the top part of the window.
++     *
++     * <p>Until the swipe is recognized every event still goes to the page, so ordinary one- and
++     * two-finger gestures are never delayed. Once it is recognized the rest of the touch sequence
++     * is swallowed.
++     */
++    public static final class SwipeDetector {
++        private static final int POINTER_COUNT = 3;
++        // All three fingers have to start in the top quarter of the window.
++        private static final float START_ZONE_FRACTION = 0.25f;
++        // The third finger has to land this soon after the first one.
++        private static final long MAX_LANDING_MS = 300;
++        // The swipe has to be done this soon after the first finger landed.
++        private static final long MAX_SWIPE_MS = 800;
++        // Each finger has to travel this far down, and mostly down.
++        private static final float MIN_TRAVEL_DP = 64f;
++
++        private final float[] mStartX = new float[POINTER_COUNT];
++        private final float[] mStartY = new float[POINTER_COUNT];
++        private final int[] mPointerIds = new int[POINTER_COUNT];
++        private boolean mTracking;
++        private boolean mSwallowing;
++
++        /** Whether the current touch sequence belongs to a recognized swipe. */
++        public boolean isSwallowing() {
++            return mSwallowing;
++        }
++
++        /**
++         * Feeds one event of the window's touch stream.
++         *
++         * @param event The event, in window coordinates.
++         * @param windowHeight Height of the window in pixels.
++         * @param density Display density.
++         * @return True on the one event that completes the swipe.
++         */
++        public boolean onTouchEvent(MotionEvent event, int windowHeight, float density) {
++            switch (event.getActionMasked()) {
++                case MotionEvent.ACTION_DOWN:
++                    mTracking = false;
++                    mSwallowing = false;
++                    return false;
++                case MotionEvent.ACTION_POINTER_DOWN:
++                    mTracking = !mSwallowing && startsSwipe(event, windowHeight);
++                    return false;
++                case MotionEvent.ACTION_MOVE:
++                    if (!mTracking) return false;
++                    if (event.getEventTime() - event.getDownTime() > MAX_SWIPE_MS) {
++                        mTracking = false;
++                        return false;
++                    }
++                    if (!hasSwipedDown(event, density)) return false;
++                    mTracking = false;
++                    mSwallowing = true;
++                    return true;
++                case MotionEvent.ACTION_POINTER_UP:
++                    mTracking = false;
++                    return false;
++                case MotionEvent.ACTION_UP:
++                case MotionEvent.ACTION_CANCEL:
++                    mTracking = false;
++                    // The caller still has to swallow this last event; the next ACTION_DOWN
++                    // resets the flag.
++                    return false;
++                default:
++                    return false;
++            }
++        }
++
++        private boolean startsSwipe(MotionEvent event, int windowHeight) {
++            if (event.getPointerCount() != POINTER_COUNT) return false;
++            if (event.getEventTime() - event.getDownTime() > MAX_LANDING_MS) return false;
++            float zoneBottom = windowHeight * START_ZONE_FRACTION;
++            for (int i = 0; i < POINTER_COUNT; i++) {
++                if (event.getY(i) > zoneBottom) return false;
++                mPointerIds[i] = event.getPointerId(i);
++                mStartX[i] = event.getX(i);
++                mStartY[i] = event.getY(i);
++            }
++            return true;
++        }
++
++        private boolean hasSwipedDown(MotionEvent event, float density) {
++            if (event.getPointerCount() != POINTER_COUNT) return false;
++            float minTravel = MIN_TRAVEL_DP * density;
++            for (int i = 0; i < POINTER_COUNT; i++) {
++                int index = event.findPointerIndex(mPointerIds[i]);
++                if (index < 0) return false;
++                float dx = Math.abs(event.getX(index) - mStartX[i]);
++                float dy = event.getY(index) - mStartY[i];
++                if (dy < minTravel || dx > dy / 2) return false;
++            }
++            return true;
++        }
++    }
++}
