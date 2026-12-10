@@ -272,7 +272,10 @@ fi
 # patches
 # ---------------------------------------------------------------------------
 PATCH_SHA="$(cat "$ROOT"/patches/*.patch 2>/dev/null | sha256sum | awk '{print $1}')"
-WANT="$VERSION|$PATCH_SHA"
+# Icon assets are overlaid in the same step, so they are part of the state key;
+# otherwise an icon-only change would be skipped on a cached tree.
+ASSET_SHA="$(find "$ROOT/assets/icons" -type f -name '*.png' 2>/dev/null | sort | xargs -r sha256sum | sha256sum | awk '{print $1}')"
+WANT="$VERSION|$PATCH_SHA|$ASSET_SHA"
 HAVE="$(cat "$STATE" 2>/dev/null || true)"
 if [ "$HAVE" != "$WANT" ]; then
   log "patch state changed; resetting tree and applying patches"

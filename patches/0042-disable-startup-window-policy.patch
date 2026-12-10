@@ -4,15 +4,22 @@ The desktop-android startup window policy forces a fresh instance (and
 therefore a new tab) after a clean close. On a phone this reads as "reopen
 opens a new tab instead of the last page". Disable it so the browser
 restores the previous session like normal Android.
+
+[160 rebase / 160.0.8195.37]
+上流で隣の行 kOnStartupSettingsUi が kOnStartupSettingsUiDesktop に改名された。変更内容
+（kOnStartupWindowPolicy の既定値を無効にする）は 159 版と同一で、文脈行だけを更新した。
+検証範囲: 160.0.8195.37 に全 39 本を順に適用できることの確認と、機能フラグが 160 に残り既定が有効であることの
+照合まで。ビルドと実機確認は未実施。
+
 ---
 diff --git a/chrome/browser/flags/android/chrome_feature_list.cc b/chrome/browser/flags/android/chrome_feature_list.cc
-index 29f18f2..5c34c48 100644
+index 96dff1979913..a805341600b6 100644
 --- a/chrome/browser/flags/android/chrome_feature_list.cc
 +++ b/chrome/browser/flags/android/chrome_feature_list.cc
-@@ -948,7 +948,7 @@ BASE_FEATURE(kOmahaMinSdkVersionAndroid, base::FEATURE_DISABLED_BY_DEFAULT);
- BASE_FEATURE(kOnDemandBackgroundTabContextCapture, base::FEATURE_ENABLED_BY_DEFAULT);
+@@ -942,7 +942,7 @@ BASE_FEATURE(kOctoberTestUXR, base::FEATURE_DISABLED_BY_DEFAULT);
+ BASE_FEATURE(kOmahaMinSdkVersionAndroid, base::FEATURE_DISABLED_BY_DEFAULT);
  BASE_FEATURE(kOnDemandBackgroundTabContextCaptureOptimization, base::FEATURE_DISABLED_BY_DEFAULT);
- BASE_FEATURE(kOnStartupSettingsUi, base::FEATURE_ENABLED_BY_DEFAULT);
+ BASE_FEATURE(kOnStartupSettingsUiDesktop, base::FEATURE_ENABLED_BY_DEFAULT);
 -BASE_FEATURE(kOnStartupWindowPolicy, base::FEATURE_ENABLED_BY_DEFAULT);
 +BASE_FEATURE(kOnStartupWindowPolicy, base::FEATURE_DISABLED_BY_DEFAULT);
  BASE_FEATURE(kOneStepAimAccess, base::FEATURE_DISABLED_BY_DEFAULT);
