@@ -1,3 +1,4 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 Subject: [PATCH] Disable the desktop-android startup window policy
 
 The desktop-android startup window policy forces a fresh instance (and
@@ -5,23 +6,34 @@ therefore a new tab) after a clean close. On a phone this reads as "reopen
 opens a new tab instead of the last page". Disable it so the browser
 restores the previous session like normal Android.
 
+[161 rebase / 161.0.8207.0]
+上流で機能フラグ kOnStartupWindowPolicy が削除され（正式採用）、判定は
+MultiWindowUtils.isOnStartupWindowPolicySupported()（中身は DeviceInfo.isDesktop()）に一本化された。
+160 までの「フラグの既定値を無効にする」は当てる先が無くなったため、この判定が常に false を返すように変えた。
+160 でフラグを無効にしたときと同じく、起動時ウィンドウ方針の各経路（TabbedStartupCoordinator、
+MultiInstanceManagerApi31、ChromeLifetimeController など）がすべて方針なしの動きになる。
+検証範囲: 161.0.8207.0 に全 39 本を順に適用できることの確認と、呼び出し元の照合まで。ビルドと実機確認は未実施。
+
 [160 rebase / 160.0.8195.37]
 上流で隣の行 kOnStartupSettingsUi が kOnStartupSettingsUiDesktop に改名された。変更内容
 （kOnStartupWindowPolicy の既定値を無効にする）は 159 版と同一で、文脈行だけを更新した。
-検証範囲: 160.0.8195.37 に全 39 本を順に適用できることの確認と、機能フラグが 160 に残り既定が有効であることの
-照合まで。ビルドと実機確認は未実施。
 
 ---
-diff --git a/chrome/browser/flags/android/chrome_feature_list.cc b/chrome/browser/flags/android/chrome_feature_list.cc
-index 96dff1979913..a805341600b6 100644
---- a/chrome/browser/flags/android/chrome_feature_list.cc
-+++ b/chrome/browser/flags/android/chrome_feature_list.cc
-@@ -942,7 +942,7 @@ BASE_FEATURE(kOctoberTestUXR, base::FEATURE_DISABLED_BY_DEFAULT);
- BASE_FEATURE(kOmahaMinSdkVersionAndroid, base::FEATURE_DISABLED_BY_DEFAULT);
- BASE_FEATURE(kOnDemandBackgroundTabContextCaptureOptimization, base::FEATURE_DISABLED_BY_DEFAULT);
- BASE_FEATURE(kOnStartupSettingsUiDesktop, base::FEATURE_ENABLED_BY_DEFAULT);
--BASE_FEATURE(kOnStartupWindowPolicy, base::FEATURE_ENABLED_BY_DEFAULT);
-+BASE_FEATURE(kOnStartupWindowPolicy, base::FEATURE_DISABLED_BY_DEFAULT);
- BASE_FEATURE(kOneStepAimAccess, base::FEATURE_DISABLED_BY_DEFAULT);
- // TODO(crbug.com/521890621): Enable on all form factors once the non-desktop
- // rollout is complete.
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/multiwindow/MultiWindowUtils.java b/chrome/android/java/src/org/chromium/chrome/browser/multiwindow/MultiWindowUtils.java
+--- a/chrome/android/java/src/org/chromium/chrome/browser/multiwindow/MultiWindowUtils.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/multiwindow/MultiWindowUtils.java
+@@ -1657,11 +1657,13 @@ public class MultiWindowUtils implements ActivityStateListener {
+     /**
+      * Returns whether the on-startup window policy is supported on the current device.
+      *
+      * @return {@code true} if supported; {@code false} otherwise.
+      */
+     public static boolean isOnStartupWindowPolicySupported() {
+-        return DeviceInfo.isDesktop();
++        // A phone should reopen the last session after a clean close instead of a fresh
++        // instance with a new tab, so the desktop-android startup window policy stays off.
++        return false;
+     }
+ 
+     /**
+      * Returns whether the On startup settings UI feature is enabled on desktop.
