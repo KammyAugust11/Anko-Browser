@@ -1,0 +1,79 @@
+name: patch-check
+run-name: Patch check (${{ github.ref_name }})
+
+# Checks that the patch series applies to the pinned Chromium version (or the
+# version given), using only the files the patches touch. It does not build.
+# Runs on every push to the channel branches that changes the series or the
+# pin, so a new milestone can be prepared before the hours-long build.
+
+on:
+  push:
+    branches: [alpha, beta]
+    paths:
+      - 'patches/**'
+      - 'chromium.pin'
+      - 'ci/patch-check.sh'
+      - '.github/workflows/patch-check.yml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Chromium version to check (empty = chromium.pin)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: patch-check-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Newest Chromium for Android per channel
+        continue-on-error: true
+        run: |
+          {
+            echo "### Chromium for Android (chromiumdash)"
+            echo
+            echo "| channel | version |"
+            echo "| --- | --- |"
+            for ch in Stable Beta Dev Canary; do
+              v="$(curl -fsSL "https://chromiumdash.appspot.com/fetch_releases?channel=$ch&platform=Android&num=1" | jq -r '.[0].version' || echo '?')"
+              echo "| $ch | $v |"
+            done
+            echo
+            echo "Pinned on this branch: \`$(tr -d '[:space:]' < chromium.pin)\`"
+            echo
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Apply the patch series
+        id: apply
+        env:
+          VERSION: ${{ inputs.version }}
+        run: bash ci/patch-check.sh
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Patch series"
+            echo
+            echo '```'
+            cat patch-check/result.txt 2>/dev/null || echo "no result"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: patch-check
+          path: patch-check/
+          if-no-files-found: ignore
+          retention-days: 14
