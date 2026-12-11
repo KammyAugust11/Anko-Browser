@@ -1,0 +1,33 @@
+name: probe-161
+# Temporary: find what replaced kOnStartupWindowPolicy in Chromium 161.
+# Lives only on this probe branch; delete the branch when done.
+on:
+  push:
+    branches: ['probe/anko-161-startup-policy']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Probe
+        run: |
+          set -u
+          OLD=160.0.8195.37; NEW=161.0.8207.0
+          git init -q src && cd src
+          git remote add origin https://github.com/chromium/chromium.git
+          git config remote.origin.promisor true
+          git config remote.origin.partialclonefilter blob:none
+          git fetch -q --depth 1 --filter=blob:none origin refs/tags/$OLD:refs/tags/$OLD refs/tags/$NEW:refs/tags/$NEW
+          DIRS="chrome/android/java/src/org/chromium/chrome/browser/multiwindow chrome/android/java/src/org/chromium/chrome/browser/init chrome/android/java/src/org/chromium/chrome/browser/app chrome/browser/flags/android chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode"
+          git sparse-checkout init --no-cone
+          printf '%s\n' $DIRS | sed 's#$#/**#' | git sparse-checkout set --no-cone --stdin
+          git checkout -q refs/tags/$NEW
+          echo "===== $NEW: mentions of the startup window policy ====="
+          grep -rnE 'OnStartupWindowPolicy|ON_STARTUP_WINDOW_POLICY|StartupWindowPolicy|isStartupWindowPolicyEnabled|SessionStartupPolicy' $DIRS 2>/dev/null | head -80
+          echo "===== $OLD -> $NEW diff of files that mention it ====="
+          git checkout -q refs/tags/$OLD
+          F="$(grep -rlE 'OnStartupWindowPolicy|ON_STARTUP_WINDOW_POLICY' $DIRS 2>/dev/null | grep -v chrome_feature_list.cc | sort -u)"
+          echo "files at $OLD: $F"
+          git diff -U5 refs/tags/$OLD refs/tags/$NEW -- $F | head -600
