@@ -56,7 +56,12 @@ jobs:
         id: apply
         env:
           VERSION: ${{ inputs.version }}
-        run: bash ci/patch-check.sh
+        run: |
+          # The version beta is pinned to is the last one the series is known
+          # to apply to; failures are explained against it.
+          git fetch -q --depth 1 origin beta 2>/dev/null \
+            && export BASE_VERSION="$(git show FETCH_HEAD:chromium.pin | tr -d '[:space:]')" || true
+          bash ci/patch-check.sh
 
       - name: Summary
         if: always()

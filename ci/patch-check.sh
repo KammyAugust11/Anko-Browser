@@ -113,4 +113,34 @@ for patch in "${patches[@]}"; do
 done
 
 echo "[check] $VERSION: $(( ${#patches[@]} - failed ))/${#patches[@]} patch(es) apply"
+
+# For every failing patch, show what upstream changed in the files it
+# touches since BASE_VERSION (the last version the series applied to), and
+# the hunks that did not apply. That is usually enough to rebase it.
+BASE_VERSION="$(echo "${BASE_VERSION:-}" | tr -d '[:space:]')"
+if [ "$failed" != "0" ]; then
+  if [ -n "$BASE_VERSION" ] && [ "$BASE_VERSION" != "$VERSION" ] \
+     && timeout 1200 git fetch -q --depth 1 --filter=blob:none origin \
+          "refs/tags/$BASE_VERSION:refs/tags/$BASE_VERSION"; then
+    have_base=1
+  else
+    have_base=0
+  fi
+  while read -r status name; do
+    [ "$status" = "FAIL" ] || continue
+    files="$(grep -h '^diff --git ' "$ROOT/patches/$name" | awk '{print $3}' | sed 's#^a/##' | sort -u)"
+    echo
+    echo "================ $name ================"
+    if [ "$have_base" = "1" ]; then
+      echo "---- upstream change $BASE_VERSION -> $VERSION in the files it touches ----"
+      # shellcheck disable=SC2086
+      git diff -U8 "refs/tags/$BASE_VERSION" "refs/tags/$VERSION" -- $files
+    fi
+    echo "---- rejected hunks ----"
+    cat "$OUTDIR/rejects/${name%.patch}.log"
+    find "$OUTDIR/rejects/${name%.patch}" -name '*.rej' -print0 2>/dev/null \
+      | xargs -0 -r -I{} sh -c 'echo "## {}"; cat "{}"'
+  done < "$OUTDIR/result.txt"
+fi
+
 [ "$failed" = "0" ]
