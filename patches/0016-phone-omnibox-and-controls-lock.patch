@@ -1,6 +1,11 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 Subject: [PATCH] Keep the phone omnibox and lock browser controls while accessibility is on
 
+[161 rebase / 161.0.8207.0]
+上流で enableHidingBrowserControlsDueToLockState() のフラグ方式（LockReason）がやめられ、条件を && で
+つなぐ1つの式に戻った。アクセシビリティ条件の差し替えを、その式の同じ位置へ移した（判定に使う2つの条件と
+オムニボックス側2ファイルの変更は160版と同一）。
+
 [160 rebase / 160.0.8195.37]
 上流でロック判定が enableHidingBrowserControlsDueToLockState() に作り替えられ、各条件は flags を
 立てるだけになった。アクセシビリティ条件の差し替えを新関数内の同じ位置へ移した（条件式・コメント・
@@ -22,20 +27,20 @@ index 1b1ceb717cf3..1a88d456647a 100644
  import org.chromium.components.browser_ui.util.BrowserControlsVisibilityDelegate;
  import org.chromium.components.embedder_support.util.UrlUtilities;
  import org.chromium.components.security_state.SecurityStateModel;
-@@ -290,7 +290,12 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
-         }
-         // TODO(tedchoc): AccessibilityUtil and DeviceClassManager checks do not belong in Tab
-         //                logic.  They should be moved to application level checks.
--        if (ChromeAccessibilityUtil.get().isAccessibilityEnabled()) {
-+        // Touch exploration is what an accessibility service actually enables on a phone;
-+        // UiAutomation (and TalkBack) do not always flip the legacy util flag, and when the
-+        // controls stay unlocked they hide and show while a form is being filled, which resizes
-+        // the page under the keyboard.
-+        if (AccessibilityState.isTouchExplorationEnabled()
-+                || AccessibilityState.isComplexUserInteractionServiceEnabled()) {
-             flags |= (1 << (int) LockReason.A11Y_ENABLED);
-         }
-         if (!DeviceClassManager.enableFullscreen()) {
+@@ -243,7 +243,12 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
+                         && !mIsFullscreenWaitingForLoad
+                         // TODO(tedchoc): AccessibilityUtil and DeviceClassManager checks do not
+                         // belong in Tab logic. They should be moved to application level checks.
+-                        && !ChromeAccessibilityUtil.get().isAccessibilityEnabled()
++                        // Touch exploration is what an accessibility service actually enables on
++                        // a phone; UiAutomation (and TalkBack) do not always flip the legacy util
++                        // flag, and when the controls stay unlocked they hide and show while a
++                        // form is being filled, which resizes the page under the keyboard.
++                        && !AccessibilityState.isTouchExplorationEnabled()
++                        && !AccessibilityState.isComplexUserInteractionServiceEnabled()
+                         && DeviceClassManager.enableFullscreen();
+ 
+         if (recordMetrics) {
 diff --git a/components/omnibox/browser/autocomplete_result.cc b/components/omnibox/browser/autocomplete_result.cc
 index 0a5e851c19ad..cc908a0469a4 100644
 --- a/components/omnibox/browser/autocomplete_result.cc

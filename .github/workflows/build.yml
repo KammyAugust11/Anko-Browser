@@ -15,10 +15,10 @@ on:
         options: [arm64, x64]
         default: arm64
       kind:
-        description: 'beta (prerelease) or release'
+        description: 'alpha (next milestone, prerelease), beta (prerelease) or release'
         required: true
         type: choice
-        options: [beta, release]
+        options: [alpha, beta, release]
         default: release
       fresh:
         description: 'Ignore any saved build tree and start from scratch'
@@ -43,8 +43,10 @@ permissions:
   actions: read
   issues: write
 
+# One queue per architecture and channel: an alpha build of the next
+# milestone does not wait behind a beta or release build.
 concurrency:
-  group: build-${{ inputs.arch }}
+  group: build-${{ inputs.arch }}-${{ inputs.kind }}
   cancel-in-progress: false
 
 jobs:

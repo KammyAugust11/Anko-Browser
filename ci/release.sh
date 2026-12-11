@@ -17,7 +17,7 @@ if [ "${KIND:-beta}" = "release" ] && [ "$SIGNING" != "project" ]; then
 fi
 
 {
-  echo "Chromium ${VERSION:-?} built for ${ABI}."
+  echo "Chromium ${VERSION:-?} built for ${ABI} (channel: ${KIND:-beta})."
   echo
   echo '```'
   cat "$DIST/build-info.txt"
@@ -34,8 +34,13 @@ fi
   echo "SHA-256 checksums are attached as SHA256SUMS.txt."
 } > "$ROOT/release-notes.md"
 
-ARGS=(--title "Browser ${VNAME} (${ABI})" --notes-file "$ROOT/release-notes.md" --target "$GITHUB_SHA")
-if [ "${KIND:-beta}" = "beta" ]; then
+TITLE="Browser ${VNAME} (${ABI})"
+case "${KIND:-beta}" in
+  alpha) TITLE="$TITLE [alpha]" ;;
+  beta)  TITLE="$TITLE [beta]" ;;
+esac
+ARGS=(--title "$TITLE" --notes-file "$ROOT/release-notes.md" --target "$GITHUB_SHA")
+if [ "${KIND:-beta}" = "beta" ] || [ "${KIND:-beta}" = "alpha" ]; then
   ARGS+=(--prerelease --latest=false)
 elif [ "$ABI" = "arm64-v8a" ]; then
   ARGS+=(--latest)
