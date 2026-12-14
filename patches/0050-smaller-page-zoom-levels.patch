@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Subject: [PATCH] Offer page zoom levels down to 10%
+
+The page zoom menu item and the default zoom setting stop at 50%. Add 10%,
+15%, 20%, 25%, 30%, 35%, 40% and 45% in front of the stock levels; every
+level from 50% up stays as it is.
+
+- HostZoomMap.AVAILABLE_ZOOM_FACTORS: the -/+ buttons step through the new
+  levels (log base 1.2 of each percentage, rounded to two places, which reads
+  back as the same whole percentage).
+- PageZoomUtils: the slider and the default zoom setting range over
+  10% - 300%, still one bar step per percent.
+- blink: on Android the renderer clamps to kMinimumBrowserZoomFactor, which
+  was 0.5 * 0.85 (OS font scale). Lower it to 0.1 * 0.85 so 10% renders.
+---
+diff --git a/components/browser_ui/accessibility/android/java/src/org/chromium/components/browser_ui/accessibility/PageZoomUtils.java b/components/browser_ui/accessibility/android/java/src/org/chromium/components/browser_ui/accessibility/PageZoomUtils.java
+index 23a1988..c185641 100644
+--- a/components/browser_ui/accessibility/android/java/src/org/chromium/components/browser_ui/accessibility/PageZoomUtils.java
++++ b/components/browser_ui/accessibility/android/java/src/org/chromium/components/browser_ui/accessibility/PageZoomUtils.java
+@@ -53,13 +53,15 @@ import java.util.Locale;
+ @NullMarked
+ public class PageZoomUtils {
+     // The max value for the bar to help with rounding effects (not shown to user).
+-    public static final int PAGE_ZOOM_MAXIMUM_BAR_VALUE = 250;
++    // Anko: one bar step per percent over 10% - 300%.
++    public static final int PAGE_ZOOM_MAXIMUM_BAR_VALUE = 290;
+ 
+   // The max value for the text size contrast bar, used in Smart Zoom feature.
+     public static final int TEXT_SIZE_CONTRAST_MAX_LEVEL = 100;
+ 
+     // The minimum and maximum zoom values as a percentage (e.g. 50% = 0.50, 300% = 3.0).
+-    protected static final float PAGE_ZOOM_MINIMUM_ZOOM_LEVEL = 0.50f;
++    // Anko: allow down to 10%.
++    protected static final float PAGE_ZOOM_MINIMUM_ZOOM_LEVEL = 0.10f;
+     protected static final float PAGE_ZOOM_MAXIMUM_ZOOM_LEVEL = 3.00f;
+ 
+     // The timeout for when to dismiss the slider from the last user interaction
+diff --git a/content/public/android/java/src/org/chromium/content_public/browser/HostZoomMap.java b/content/public/android/java/src/org/chromium/content_public/browser/HostZoomMap.java
+index 85fcc67..f814ad0 100644
+--- a/content/public/android/java/src/org/chromium/content_public/browser/HostZoomMap.java
++++ b/content/public/android/java/src/org/chromium/content_public/browser/HostZoomMap.java
+@@ -20,6 +20,8 @@ public class HostZoomMap {
+     // TODO(crbug.com/461528057): These are better placed at the embedder layer, such as //chrome.
+     public static final double[] AVAILABLE_ZOOM_FACTORS =
+             new double[] {
++                // Anko: 10%, 15%, 20%, 25%, 30%, 35%, 40%, 45% in front of the stock levels.
++                -12.63, -10.41, -8.83, -7.60, -6.60, -5.76, -5.03, -4.38,
+                 -3.80, -2.20, -1.58, -1.22, -0.58, 0.00, 0.52, 1.22, 1.56, 2.22, 3.07, 3.80, 5.03,
+                 6.03
+             };
+diff --git a/third_party/blink/common/page/page_zoom.cc b/third_party/blink/common/page/page_zoom.cc
+index 9d8df89..37e5858 100644
+--- a/third_party/blink/common/page/page_zoom.cc
++++ b/third_party/blink/common/page/page_zoom.cc
+@@ -29,7 +29,8 @@ const double kMaximumBrowserZoomFactor = 5.0;
+ // factor. At the OS-level, we support a range of 85% - 200%, and at the
+ // browser-level we support 50% - 300%. The max we support is therefore: 3.0 * 2
+ // = 6.0, and the min is 0.5 * .85 = .425 (depending on settings).
+-const double kMinimumBrowserZoomFactor = 0.425;
++// Anko: the browser-level minimum is 10%, so the min is 0.1 * .85 = .085.
++const double kMinimumBrowserZoomFactor = 0.085;
+ const double kMaximumBrowserZoomFactor = 6.0;
+ #endif
+ 

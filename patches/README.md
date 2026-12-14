@@ -59,3 +59,4 @@ Current series (subject line of each patch):
 - `0047-toolbar-on-top-for-side-panel` - Keep the toolbar on top where a side panel can show
 - `0048-orientation-lock` - Add a user orientation lock with a three-finger swipe
 - `0049-side-panel-margin-from-applied-height` - Take the side panel top margin from the applied top controls height
+- `0050-smaller-page-zoom-levels` - Offer page zoom levels down to 10%
