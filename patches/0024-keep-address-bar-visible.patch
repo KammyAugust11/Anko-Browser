@@ -1,6 +1,11 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 Subject: [PATCH] Refresh the controls lock when the address bar preference changes
 
+[161 rebase / 161.0.8207.0]
+上流で LockReason（ロック理由の番号表）とその import（IntDef・Log・Retention 系）が削除された。
+番号表に USER_PINNED_ADDRESS_BAR を足す2か所をやめ、import の文脈行を161に合わせた。
+受信側（ブロードキャストで全タブの再判定）の追加行は160版と同一。
+
 [160 rebase / 160.0.8195.37]
 上流で読み込み待ち用の Handler が TabObserver の内側からクラスのフィールドへ移り、コンストラクタ周辺と
 import の並びが変わった。追加・削除する行は 159 版と完全に同一で、当てる位置（文脈行）だけを 160 に合わせた。
@@ -12,7 +17,7 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/tab/TabStateBro
 index 1a88d456647a..5d99b63343b7 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/tab/TabStateBrowserControlsVisibilityDelegate.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/tab/TabStateBrowserControlsVisibilityDelegate.java
-@@ -7,13 +7,19 @@ package org.chromium.chrome.browser.tab;
+@@ -7,12 +7,18 @@ package org.chromium.chrome.browser.tab;
  import static org.chromium.build.NullUtil.assertNonNull;
  
  import android.annotation.SuppressLint;
@@ -24,14 +29,13 @@ index 1a88d456647a..5d99b63343b7 100644
  import android.os.Message;
  import android.util.ArraySet;
  
- import androidx.annotation.IntDef;
  import androidx.annotation.VisibleForTesting;
 +import androidx.core.content.ContextCompat;
  
 +import org.chromium.base.ContextUtils;
  import org.chromium.base.DeviceInfo;
- import org.chromium.base.Log;
  import org.chromium.base.MathUtils;
+ import org.chromium.base.ResettersForTesting;
 @@ -28,6 +34,7 @@ import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider
  import org.chromium.chrome.browser.browser_controls.BrowserControlsUtils;
  import org.chromium.chrome.browser.device.DeviceClassManager;
@@ -40,10 +44,9 @@ index 1a88d456647a..5d99b63343b7 100644
  import org.chromium.ui.accessibility.AccessibilityState;
  import org.chromium.components.browser_ui.util.BrowserControlsVisibilityDelegate;
  import org.chromium.components.embedder_support.util.UrlUtilities;
-@@ -44,6 +51,9 @@ import org.chromium.url.Origin;
+@@ -40,5 +47,8 @@ import org.chromium.url.GURL;
+ import org.chromium.url.Origin;
  
- import java.lang.annotation.Retention;
- import java.lang.annotation.RetentionPolicy;
 +import java.lang.ref.WeakReference;
 +import java.util.ArrayList;
 +import java.util.List;
@@ -96,25 +99,6 @@ index 1a88d456647a..5d99b63343b7 100644
  
      private static final long SECURITY_MIN_LOCKOUT_DURATION_MS = 1000;
  
-@@ -73,6 +122,7 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
-         LockReason.FULLSCREEN_LOADING,
-         LockReason.A11Y_ENABLED,
-         LockReason.FULLSCREEN_DISABLED,
-+        LockReason.USER_PINNED_ADDRESS_BAR,
-         LockReason.NUM_TOTAL
-     })
-     @Retention(RetentionPolicy.SOURCE)
-@@ -85,8 +135,9 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
-         int FULLSCREEN_LOADING = 5;
-         int A11Y_ENABLED = 6;
-         int FULLSCREEN_DISABLED = 7;
-+        int USER_PINNED_ADDRESS_BAR = 8;
- 
--        int NUM_TOTAL = 8;
-+        int NUM_TOTAL = 9;
-     }
- 
-     private static boolean sDisableLoadingCheck;
 @@ -128,6 +179,8 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
       */
      public TabStateBrowserControlsVisibilityDelegate(Tab tab) {

@@ -51,6 +51,24 @@ ci/*.sh             checkpoint, restore, diagnose, release, pin helpers
    off by default and starts only when the repository variable `AUTO_BUILD`
    is `1`. A successful release build moves the pin forward (never back).
 
+## Channels
+
+| Branch | Build kind | Chromium | Signing |
+| --- | --- | --- | --- |
+| `main` | `release` | current stable (`chromium.pin`) | project key |
+| `beta` | `beta` | next stable | throwaway key |
+| `alpha` | `alpha` | the milestone after that (Dev/Beta channel tags) | throwaway key |
+
+Start a channel build with `build.yml` on that branch and the matching
+`kind`. Each kind has its own build queue per architecture. `alpha` and
+`beta` builds are published as prereleases.
+
+Before an hours-long build on a new milestone, `patch-check.yml` applies the
+series to the pinned tag using only the files the patches touch. It runs on
+every push to `alpha` or `beta` that changes `patches/` or `chromium.pin`, and
+prints the upstream change and the rejected hunks for every patch that no
+longer applies (`ci/patch-check.sh` does the same locally).
+
 ## Versioning
 
 The app version is Chromium's own: `versionName` is the Chromium version

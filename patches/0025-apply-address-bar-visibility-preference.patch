@@ -1,6 +1,11 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 Subject: [PATCH] Apply the address bar visibility preference to the controls lock
 
+[161 rebase / 161.0.8207.0]
+上流でフラグ方式（LockReason）がやめられ、判定が && でつなぐ1つの式になった。常時表示の条件は変えず、
+その式に「設定で常時表示がオンなら隠さない」を1項足す形にした。同じ関数を通常の判定と
+canHideBrowserControls() の両方が通る点は160と同じ。
+
 [160 rebase / 160.0.8195.37]
 上流で判定が flags == 0 に一本化され、enableHidingBrowserControls = false; の代入が無くなった。
 常時表示の条件は変えず、enableHidingBrowserControlsDueToLockState() 内でフラグを立てる形にした。同関数は
@@ -13,14 +18,13 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/tab/TabStateBro
 index 5d99b63343b7..81e76538e225 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/tab/TabStateBrowserControlsVisibilityDelegate.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/tab/TabStateBrowserControlsVisibilityDelegate.java
-@@ -351,6 +351,10 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
-                 || AccessibilityState.isComplexUserInteractionServiceEnabled()) {
-             flags |= (1 << (int) LockReason.A11Y_ENABLED);
-         }
-+        if (ChromeSharedPreferences.getInstance()
-+                .readBoolean(PREF_ADDRESS_BAR_ALWAYS_VISIBLE, false)) {
-+            flags |= (1 << (int) LockReason.USER_PINNED_ADDRESS_BAR);
-+        }
-         if (!DeviceClassManager.enableFullscreen()) {
-             flags |= (1 << (int) LockReason.FULLSCREEN_DISABLED);
-         }
+@@ -250,6 +250,9 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
+                         // form is being filled, which resizes the page under the keyboard.
+                         && !AccessibilityState.isTouchExplorationEnabled()
+                         && !AccessibilityState.isComplexUserInteractionServiceEnabled()
++                        // The user pinned the address bar in settings (patches 0021-0024).
++                        && !ChromeSharedPreferences.getInstance()
++                                .readBoolean(PREF_ADDRESS_BAR_ALWAYS_VISIBLE, false)
+                         && DeviceClassManager.enableFullscreen();
+ 
+         if (recordMetrics) {

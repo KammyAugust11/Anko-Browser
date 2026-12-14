@@ -219,7 +219,7 @@ jobs:
           retention-days: 30
 
       - name: Publish release
-        if: steps.build.outputs.finished == 'true' && (inputs.kind == 'release' || inputs.kind == 'beta')
+        if: steps.build.outputs.finished == 'true' && (inputs.kind == 'release' || inputs.kind == 'beta' || inputs.kind == 'alpha')
         run: bash ci/release.sh
 
       - name: Update chromium.pin

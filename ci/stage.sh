@@ -462,7 +462,7 @@ if [ -z "${KEYSTORE_B64:-}" ]; then
     fail sign "KEYSTORE_B64 is not set: a release build must be signed with the project key (use kind=beta for test builds)"
   fi
   SIGNING="ephemeral"
-  log "WARNING: KEYSTORE_B64 not set - signing this beta with an EPHEMERAL keystore. It cannot be updated over a properly signed install."
+  log "WARNING: KEYSTORE_B64 not set - signing this $KIND build with an EPHEMERAL keystore. It cannot be updated over a properly signed install."
   KEYSTORE_PASSWORD="ephemeral-experimental"
   KEY_PASSWORD="$KEYSTORE_PASSWORD"
   keytool -genkeypair -keystore "$RUNNER_TEMP/ephemeral.p12" -storetype PKCS12 \
