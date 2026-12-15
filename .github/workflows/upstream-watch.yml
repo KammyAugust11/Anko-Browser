@@ -44,7 +44,19 @@ jobs:
         run: |
           set -euo pipefail
           TITLE="Chromium ${{ steps.check.outputs.latest }} is out"
-          if gh issue list -R "$GITHUB_REPOSITORY" --state all --search "\"$TITLE\" in:title" --json title -q '.[].title' | grep -qxF "$TITLE"; then
+          # The announcement is an issue, so Issues must be on for this repo.
+          # Forks start with Issues off; say so plainly instead of failing
+          # with a bare exit code.
+          HAS_ISSUES="$(gh api "repos/$GITHUB_REPOSITORY" --jq '.has_issues')"
+          if [ "$HAS_ISSUES" != "true" ]; then
+            echo "::error title=Issues are disabled::Cannot announce $TITLE because Issues are disabled for $GITHUB_REPOSITORY. Turn on Settings > General > Features > Issues, then the next scheduled run opens the issue."
+            exit 1
+          fi
+          # Look up existing issues first, outside the if, so a failed lookup
+          # stops the step instead of being read as "no issue yet" (which
+          # could open a duplicate).
+          EXISTING="$(gh issue list -R "$GITHUB_REPOSITORY" --state all --search "\"$TITLE\" in:title" --json title -q '.[].title')"
+          if printf '%s\n' "$EXISTING" | grep -qxF "$TITLE"; then
             echo "issue already exists"
             exit 0
           fi
