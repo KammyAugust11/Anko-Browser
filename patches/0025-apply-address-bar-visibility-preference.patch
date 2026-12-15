@@ -1,20 +1,26 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 Subject: [PATCH] Apply the address bar visibility preference to the controls lock
 
+[160 rebase / 160.0.8195.37]
+上流で判定が flags == 0 に一本化され、enableHidingBrowserControls = false; の代入が無くなった。
+常時表示の条件は変えず、enableHidingBrowserControlsDueToLockState() 内でフラグを立てる形にした。同関数は
+通常のロック判定と canHideBrowserControls()（160 の新経路）の両方が通るため、どちらの経路でも効く。
+検証範囲: 160.0.8195.37 に全 39 本を順に適用できることの確認、使用シンボルの照合、Java の構文チェックまで。
+ビルドと実機確認は未実施。
+
 ---
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/tab/TabStateBrowserControlsVisibilityDelegate.java b/chrome/android/java/src/org/chromium/chrome/browser/tab/TabStateBrowserControlsVisibilityDelegate.java
-index 1532b6e..af780da 100644
+index 5d99b63343b7..81e76538e225 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/tab/TabStateBrowserControlsVisibilityDelegate.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/tab/TabStateBrowserControlsVisibilityDelegate.java
-@@ -302,6 +302,11 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
-             enableHidingBrowserControls = false;
+@@ -351,6 +351,10 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
+                 || AccessibilityState.isComplexUserInteractionServiceEnabled()) {
              flags |= (1 << (int) LockReason.A11Y_ENABLED);
          }
 +        if (ChromeSharedPreferences.getInstance()
 +                .readBoolean(PREF_ADDRESS_BAR_ALWAYS_VISIBLE, false)) {
-+            enableHidingBrowserControls = false;
 +            flags |= (1 << (int) LockReason.USER_PINNED_ADDRESS_BAR);
 +        }
          if (!DeviceClassManager.enableFullscreen()) {
-             enableHidingBrowserControls = false;
              flags |= (1 << (int) LockReason.FULLSCREEN_DISABLED);
+         }

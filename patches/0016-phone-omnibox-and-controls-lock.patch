@@ -1,9 +1,16 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 Subject: [PATCH] Keep the phone omnibox and lock browser controls while accessibility is on
 
+[160 rebase / 160.0.8195.37]
+上流でロック判定が enableHidingBrowserControlsDueToLockState() に作り替えられ、各条件は flags を
+立てるだけになった。アクセシビリティ条件の差し替えを新関数内の同じ位置へ移した（条件式・コメント・
+オムニボックス側 2 ファイルの変更は 159 版と同一）。
+検証範囲: 160.0.8195.37 に全 39 本を順に適用できることの確認、使用シンボルの照合、Java の構文チェックまで。
+ビルドと実機確認は未実施。
+
 ---
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/tab/TabStateBrowserControlsVisibilityDelegate.java b/chrome/android/java/src/org/chromium/chrome/browser/tab/TabStateBrowserControlsVisibilityDelegate.java
-index d3c6b8d..f5d4e07 100644
+index 1b1ceb717cf3..1a88d456647a 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/tab/TabStateBrowserControlsVisibilityDelegate.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/tab/TabStateBrowserControlsVisibilityDelegate.java
 @@ -28,7 +28,7 @@ import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider
@@ -15,7 +22,7 @@ index d3c6b8d..f5d4e07 100644
  import org.chromium.components.browser_ui.util.BrowserControlsVisibilityDelegate;
  import org.chromium.components.embedder_support.util.UrlUtilities;
  import org.chromium.components.security_state.SecurityStateModel;
-@@ -270,7 +270,12 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
+@@ -290,7 +290,12 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
          }
          // TODO(tedchoc): AccessibilityUtil and DeviceClassManager checks do not belong in Tab
          //                logic.  They should be moved to application level checks.
@@ -26,11 +33,11 @@ index d3c6b8d..f5d4e07 100644
 +        // the page under the keyboard.
 +        if (AccessibilityState.isTouchExplorationEnabled()
 +                || AccessibilityState.isComplexUserInteractionServiceEnabled()) {
-             enableHidingBrowserControls = false;
              flags |= (1 << (int) LockReason.A11Y_ENABLED);
          }
+         if (!DeviceClassManager.enableFullscreen()) {
 diff --git a/components/omnibox/browser/autocomplete_result.cc b/components/omnibox/browser/autocomplete_result.cc
-index 3d652e5..a96fa4b 100644
+index 0a5e851c19ad..cc908a0469a4 100644
 --- a/components/omnibox/browser/autocomplete_result.cc
 +++ b/components/omnibox/browser/autocomplete_result.cc
 @@ -80,7 +80,8 @@ using AutocompleteMatchType = omnibox::AutocompleteMatchType;
@@ -44,7 +51,7 @@ index 3d652e5..a96fa4b 100644
  constexpr bool is_ios = !!BUILDFLAG(IS_IOS);
  constexpr bool is_desktop = !(is_android_mobile || is_ios);
 diff --git a/components/omnibox/browser/zero_suggest_verbatim_match_provider.cc b/components/omnibox/browser/zero_suggest_verbatim_match_provider.cc
-index 70c99f4..540d688 100644
+index 70c99f4128d3..540d688422c1 100644
 --- a/components/omnibox/browser/zero_suggest_verbatim_match_provider.cc
 +++ b/components/omnibox/browser/zero_suggest_verbatim_match_provider.cc
 @@ -28,7 +28,8 @@
